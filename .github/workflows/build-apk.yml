@@ -1,0 +1,234 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java & Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Extract zip & prepare project
+        run: |
+          ls -la
+          ZIP_FILE=$(ls *.zip 2>/dev/null | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            unzip -o "$ZIP_FILE" -d extracted_app
+            SUB_DIR=$(find extracted_app -maxdepth 2 -name "package.json" -exec dirname {} \; | head -n 1)
+            if [ -n "$SUB_DIR" ]; then
+              cp -r "$SUB_DIR"/* .
+              cp -r "$SUB_DIR"/.[!.]* . 2>/dev/null || true
+            fi
+          fi
+
+          if [ ! -f "package.json" ]; then
+            npm init -y
+            npm install react react-dom vite @vitejs/plugin-react tailwindcss @capacitor/core @capacitor/cli @capacitor/android
+            mkdir -p src/components/mm
+            cat << 'EOF' > vite.config.js
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  build: { outDir: 'dist' }
+})
+EOF
+            cat << 'EOF' > index.html
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jawad Lace Center</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+EOF
+            cat << 'EOF' > src/main.jsx
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import App from './App'
+import './index.css'
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+)
+EOF
+            cat << 'EOF' > src/index.css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+EOF
+            cat << 'EOF' > src/App.jsx
+import React from 'react'
+import MMShopSetupView from './components/mm/MMShopSetupView'
+
+export default function App() {
+  return <MMShopSetupView />
+}
+EOF
+          fi
+
+      - name: Add Shop Setup Checklist component
+        run: |
+          mkdir -p src/components/mm
+          cat << 'EOF' > src/components/mm/MMShopSetupView.jsx
+import React, { useState, useEffect } from "react";
+
+const INITIAL_TASKS = [
+  { id: 1, phase: "Phase 1: Dhancha & Hifazat", title: "Dukan ka shutter aage nikalna", done: false },
+  { id: 2, phase: "Phase 1: Dhancha & Hifazat", title: "Pillar glass shelves ke kinaron par side guard lagana", done: false },
+  { id: 3, phase: "Phase 1: Dhancha & Hifazat", title: "Tooti hui sheeshe ki almariyon ki marammat", done: false },
+  { id: 4, phase: "Phase 1: Dhancha & Hifazat", title: "Shop front par naya board lagana (customer shift)", done: false },
+  { id: 5, phase: "Phase 2: Saman & Thakan Kam Karna", title: "9-foot unche khanon mein sirf extra stock rakhna, rozana saman 3-6ft mein lana", done: false },
+  { id: 6, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Konon wali rolling almariyon ki jagah zyada saman wali shelves set karna", done: false },
+  { id: 7, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Har khane par category label lagana taake saman foran mile", done: false },
+  { id: 8, phase: "Phase 3: Counter & Nazar", title: "Lohe ke frame aur glass top wala naya counter banwana", done: false },
+  { id: 9, phase: "Phase 3: Counter & Nazar", title: "Counter ke peeche uncha step platform rakhna (back customers par nazar)", done: false },
+  { id: 10, phase: "Phase 4: Hisab & Tech", title: "1-Oct-2026 se baqi hisab roz 30 min de kar mukammal karna", done: false },
+  { id: 11, phase: "Phase 4: Hisab & Tech", title: "Naye dukan mein CCTV camera setup", done: false },
+  { id: 12, phase: "Phase 4: Hisab & Tech", title: "POS billing machine aur shop app ke baqi kaam", done: false },
+  { id: 13, phase: "Phase 4: Hisab & Tech", title: "Internet business (jawad.net) setup plan", done: false }
+];
+
+export default function MMShopSetupView({ onClose }) {
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const s = localStorage.getItem("jlc_setup_tasks_v1");
+      return s ? JSON.parse(s) : INITIAL_TASKS;
+    } catch {
+      return INITIAL_TASKS;
+    }
+  });
+  const [newTitle, setNewTitle] = useState("");
+  const [newPhase, setNewPhase] = useState("Phase 1: Dhancha & Hifazat");
+
+  useEffect(() => {
+    try { localStorage.setItem("jlc_setup_tasks_v1", JSON.stringify(tasks)); } catch {}
+  }, [tasks]);
+
+  const toggleTask = (id) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  };
+
+  const addTask = (e) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    setTasks((prev) => [...prev, { id: Date.now(), phase: newPhase, title: newTitle.trim(), done: false }]);
+    setNewTitle("");
+  };
+
+  const phases = Array.from(new Set(tasks.map((t) => t.phase)));
+  const doneCount = tasks.filter((t) => t.done).length;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-background overflow-y-auto p-3 space-y-3 pb-24">
+      <div className="flex items-center justify-between bg-card border border-border rounded-xl p-3 sticky top-0 z-10">
+        <strong className="text-sm">Naye Dukan Setup ({doneCount}/{tasks.length})</strong>
+        {onClose && (
+          <button type="button" onClick={onClose} className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
+            Band Karo
+          </button>
+        )}
+      </div>
+      <form onSubmit={addTask} className="bg-card border border-border rounded-xl p-3 space-y-2">
+        <input
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          placeholder="Naya kaam likhein..."
+          className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+        />
+        <div className="flex gap-2">
+          <select
+            value={newPhase}
+            onChange={(e) => setNewPhase(e.target.value)}
+            className="flex-1 px-2 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+          >
+            <option value="Phase 1: Dhancha & Hifazat">Phase 1: Dhancha & Hifazat</option>
+            <option value="Phase 2: Saman & Thakan Kam Karna">Phase 2: Saman & Thakan Kam Karna</option>
+            <option value="Phase 3: Counter & Nazar">Phase 3: Counter & Nazar</option>
+            <option value="Phase 4: Hisab & Tech">Phase 4: Hisab & Tech</option>
+          </select>
+          <button type="submit" className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
+            Add
+          </button>
+        </div>
+      </form>
+      {phases.map((ph) => (
+        <div key={ph} className="bg-card border border-border rounded-xl overflow-hidden">
+          <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-extrabold">{ph}</div>
+          <div className="divide-y divide-border">
+            {tasks.filter((t) => t.phase === ph).map((item) => (
+              <label key={item.id} className="flex items-start gap-2.5 px-3 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  onChange={() => toggleTask(item.id)}
+                  className="mt-1"
+                />
+                <span className={`text-xs ${item.done ? "line-through text-muted-foreground" : "font-semibold"}`}>{item.title}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+EOF
+
+          node -e '
+          const fs = require("fs");
+          const p = "src/components/mm/MMMoreView.jsx";
+          if (fs.existsSync(p)) {
+            let s = fs.readFileSync(p, "utf8");
+            if (!s.includes("MMShopSetupView")) {
+              s = s.replace(/(import\s+MMConfigPage[^\n]*\n)/, "$1import MMShopSetupView from \"./MMShopSetupView\";\n");
+              s = s.replace(/(const\s+\[configOpen,\s*setConfigOpen\]\s*=\s*useState\(false\);)/, "$1\n  const [setupOpen, setSetupOpen] = useState(false);");
+              s = s.replace(/(<MMConfigPage[^>]*\/>)/, "$1\n      {setupOpen && <MMShopSetupView onClose={() => setSetupOpen(false)} />}");
+              s = s.replace(/(<button[^>]*setConfigOpen\(true\)[^>]*>)/, "<button type=\"button\" onClick={() => setSetupOpen(true)} className=\"w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold mb-2\">Naye Dukan Setup Checklist</button>\n        $1");
+              fs.writeFileSync(p, s);
+            }
+          }
+          '
+
+      - name: Install dependencies & build web + Capacitor APK
+        run: |
+          npm install
+          npm run build
+          if [ ! -d "android" ]; then
+            npx cap init "Jawad Lace Center" "com.jawadlacecenter.app" --web-dir=dist
+            npx cap add android
+          fi
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jawad-lace-center-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
